@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parking Spot Notes</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  --asphalt:#1f2226; --asphalt-2:#2a2e33; --paint:#f4f2ea; --line:#f2c230;
+  --sign:#2b6cff; --concrete:#a9aca6; --danger:#ff6b5e;
+  --display:'Barlow Condensed','Arial Narrow',Impact,sans-serif;
+  --body:'Barlow',system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--asphalt);color:var(--paint);font-family:var(--body);font-size:17px;line-height:1.5}
+main{max-width:560px;margin:0 auto;padding:24px 18px 64px}
+h1{font-family:var(--display);font-weight:800;font-size:44px;line-height:1;margin:0 0 4px;letter-spacing:.5px}
+.sub{color:var(--concrete);margin:0 0 24px}
+/* painted bay lines frame the form */
+.bay{border:3px solid var(--line);border-bottom:none;padding:18px 16px 20px;position:relative;margin-bottom:28px}
+.bay::after{content:"";position:absolute;left:-3px;right:-3px;bottom:0;height:3px;background:repeating-linear-gradient(90deg,var(--line) 0 14px,transparent 14px 24px)}
+label{display:block;font-weight:500;margin:0 0 4px}
+input,textarea{width:100%;background:var(--asphalt-2);border:2px solid #3a3f45;color:var(--paint);font:inherit;padding:10px 12px;border-radius:4px;margin-bottom:14px}
+textarea{resize:vertical;min-height:70px}
+input:focus,textarea:focus,button:focus-visible,a:focus-visible{outline:3px solid var(--sign);outline-offset:2px}
+.row{display:flex;gap:12px}.row>div{flex:1}
+button,.btn{font-family:var(--display);font-weight:800;font-size:22px;letter-spacing:.5px;border:0;border-radius:4px;padding:12px 18px;cursor:pointer;text-decoration:none;display:inline-block;text-align:center}
+.primary{background:var(--line);color:#1b1b1b;width:100%}
+.primary:disabled{opacity:.6;cursor:wait}
+.nav{background:var(--sign);color:#fff}
+.ghost{background:transparent;color:var(--concrete);font-size:18px;padding:6px 10px}
+.ghost:hover{color:var(--danger)}
+.status{min-height:22px;color:var(--concrete);margin:10px 0 0;font-size:15px}
+.status.err{color:var(--danger)}
+/* current spot reads like a parking sign */
+.sign{background:var(--sign);border:4px solid var(--paint);border-radius:10px;padding:16px 18px;margin-bottom:28px}
+.sign .tag{font-family:var(--display);font-weight:600;font-size:18px;opacity:.85}
+.sign .where{font-family:var(--display);font-weight:800;font-size:46px;line-height:1.05;margin:2px 0 6px;word-break:break-word}
+.sign .meta{opacity:.9;margin:0 0 4px}
+.sign .note{background:rgba(0,0,0,.2);border-radius:4px;padding:8px 10px;margin:10px 0 14px;white-space:pre-wrap}
+.sign .btn{background:var(--paint);color:#10213f}
+.timer{font-family:var(--display);font-weight:800;font-size:26px}
+.timer.low{color:#ffe08a}
+h2{font-family:var(--display);font-weight:800;font-size:28px;margin:0 0 10px}
+.item{border-top:1px solid #3a3f45;padding:12px 0;display:flex;justify-content:space-between;gap:10px}
+.item b{font-family:var(--display);font-size:22px;font-weight:600}
+.item p{margin:0;color:var(--concrete);font-size:15px;white-space:pre-wrap}
+.item a{color:var(--paint)}
+.empty{color:var(--concrete)}
+@media(prefers-reduced-motion:no-preference){.sign{transition:transform .2s}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Parking Spot Notes</h1>
+  <p class="sub">Save where you parked. Find your car in one tap.</p>
+
+  <div id="current"></div>
+
+  <section class="bay" aria-label="Save a new spot">
+    <label for="label">Spot or level</label>
+    <input id="label" placeholder="e.g. Level 2, B14" autocomplete="off">
+    <label for="note">Note (landmark, pillar color, ticket number)</label>
+    <textarea id="note" placeholder="Near the red pillar, by the lift"></textarea>
+    <div class="row">
+      <div>
+        <label for="meter">Meter ends in (minutes)</label>
+        <input id="meter" type="number" min="0" inputmode="numeric" placeholder="Optional">
+      </div>
+    </div>
+    <button id="save" class="primary">Save my spot</button>
+    <p id="status" class="status" role="status"></p>
+  </section>
+
+  <section>
+    <h2>Past spots</h2>
+    <div id="history"></div>
+  </section>
+</main>
+
+<script>
+const KEY = "parking-spot-notes-v1";
+const $ = id => document.getElementById(id);
+let spots = load();
+
+function load(){
+  try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
+}
+function persist(){
+  try { localStorage.setItem(KEY, JSON.stringify(spots)); } catch {}
+}
+function esc(s){ return s.replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function mapUrl(s){
+  return s.lat != null
+    ? `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}&travelmode=walking`
+    : null;
+}
+function ago(ts){
+  const m = Math.floor((Date.now() - ts) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return m + " min ago";
+  const h = Math.floor(m / 60);
+  return h < 24 ? `${h} h ${m % 60} min ago` : new Date(ts).toLocaleString();
+}
+function countdown(s){
+  if (!s.meterEnd) return "";
+  const left = s.meterEnd - Date.now();
+  if (left <= 0) return `<div class="timer low">Meter expired</div>`;
+  const m = Math.floor(left / 60000), sec = Math.floor(left % 60000 / 1000);
+  return `<div class="timer ${m < 10 ? "low" : ""}">Meter: ${m}:${String(sec).padStart(2,"0")} left</div>`;
+}
+
+function render(){
+  const cur = spots[0];
+  if (cur) {
+    const url = mapUrl(cur);
+    $("current").innerHTML = `
+      <div class="sign">
+        <div class="tag">Your car is here</div>
+        <div class="where">${esc(cur.label || "Unnamed spot")}</div>
+        <p class="meta">Parked ${ago(cur.time)}${cur.lat == null ? " · no GPS saved" : ""}</p>
+        ${countdown(cur)}
+        ${cur.note ? `<div class="note">${esc(cur.note)}</div>` : ""}
+        ${url ? `<a class="btn" href="${url}" target="_blank" rel="noopener">Walk to my car</a>` : ""}
+        <button class="ghost" style="color:#fff" data-del="${cur.id}">Found it, clear</button>
+      </div>`;
+  } else {
+    $("current").innerHTML = "";
+  }
+
+  const past = spots.slice(1);
+  $("history").innerHTML = past.length ? past.map(s => {
+    const url = mapUrl(s);
+    return `<div class="item">
+      <div>
+        <b>${esc(s.label || "Unnamed spot")}</b>
+        <p>${new Date(s.time).toLocaleString()}</p>
+        ${s.note ? `<p>${esc(s.note)}</p>` : ""}
+        ${url ? `<p><a href="${url}" target="_blank" rel="noopener">Open in Maps</a></p>` : ""}
+      </div>
+      <button class="ghost" data-del="${s.id}" aria-label="Delete this spot">Delete</button>
+    </div>`;
+  }).join("") : `<p class="empty">No past spots yet. Save one above.</p>`;
+}
+
+function setStatus(msg, err){
+  $("status").textContent = msg;
+  $("status").className = "status" + (err ? " err" : "");
+}
+
+function addSpot(coords){
+  const mins = parseInt($("meter").value, 10);
+  spots.unshift({
+    id: Date.now().toString(36),
+    label: $("label").value.trim(),
+    note: $("note").value.trim(),
+    lat: coords ? coords.latitude : null,
+    lng: coords ? coords.longitude : null,
+    time: Date.now(),
+    meterEnd: mins > 0 ? Date.now() + mins * 60000 : null
+  });
+  persist();
+  ["label","note","meter"].forEach(i => $(i).value = "");
+  render();
+}
+
+$("save").addEventListener("click", () => {
+  if (!navigator.geolocation) {
+    addSpot(null);
+    return setStatus("Saved without GPS. This browser has no location support.", true);
+  }
+  $("save").disabled = true;
+  setStatus("Getting your location…");
+  navigator.geolocation.getCurrentPosition(
+    pos => { addSpot(pos.coords); setStatus("Spot saved with GPS."); $("save").disabled = false; },
+    () => { addSpot(null); setStatus("Saved without GPS. Allow location access to get walking directions.", true); $("save").disabled = false; },
+    { enableHighAccuracy: true, timeout: 10000 }
+  );
+});
+
+document.addEventListener("click", e => {
+  const id = e.target.dataset && e.target.dataset.del;
+  if (!id) return;
+  spots = spots.filter(s => s.id !== id);
+  persist(); render();
+});
+
+render();
+setInterval(render, 1000);
+</script>
+</body>
+</html>
